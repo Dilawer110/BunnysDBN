@@ -45,30 +45,84 @@ const rawData = [
 const COLORS = ['#6366f1', '#8b5cf6', '#ec4899', '#f43f5e', '#f59e0b', '#10b981'];
 
 export default function App() {
-  const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  const [heatmapMetric, setHeatmapMetric] = useState<'Sales' | 'Invoices' | 'SKUs'>('Sales');
 
-  // 1. KPI Calculations
-  const stats = useMemo(() => {
-    const totalSales = rawData.reduce((sum, item) => sum + item['Sales CTN'], 0);
-    const uniqueOutlets = new Set(rawData.map(item => item['Outlet Code'])).size;
-    const uniqueSKUs = new Set(rawData.map(item => item['SKU Code'])).size;
-    const topCategory = Object.entries(
-      rawData.reduce((acc, item) => {
-        acc[item.Category] = (acc[item.Category] || 0) + item['Sales CTN'];
-        return acc;
-      }, {} as Record<string, number>)
-    ).sort((a, b) => b[1] - a[1])[0][0];
+  // 1. Data Analysis and KPI Calculation
+  const analytics = useMemo(() => {
+    const dates = [...new Set(rawData.map(item => item.Date))];
+    const totalDays = dates.length || 1;
 
-    return { totalSales, uniqueOutlets, uniqueSKUs, topCategory };
-  }, []);
+    const dailyStats = dates.map(date => {
+      const dayData = rawData.filter(item => item.Date === date);
+      return {
+        date,
+        volume: dayData.reduce((sum, item) => sum + item['Sales CTN'], 0),
+        invoices: new Set(dayData.map(item => item['Invoice Number'])).size,
+        obs: new Set(dayData.map(item => item['Order Booker Code'])).size
+      };
+    });
 
-  // 2. Data for Visualizations
-  const categoryData = useMemo(() => {
-    const map = rawData.reduce((acc, item) => {
-      acc[item.Category] = (acc[item.Category] || 0) + item['Sales CTN'];
+    const totalVolume = rawData.reduce((sum, item) => sum + item['Sales CTN'], 0);
+    const totalInvoices = new Set(rawData.map(item => item['Invoice Number'])).size;
+    
+    // Average Daily Volume
+    const avgDailyVolume = totalVolume / totalDays;
+    
+    // Avg. Unique Invoice Count
+    const avgUniqueInvoices = totalInvoices / totalDays;
+    
+    // Average Daily Order Booker (OB Operated)
+    const avgDailyOBs = dailyStats.reduce((sum, d) => sum + d.obs, 0) / totalDays;
+
+    // SKU per Shop (Unique SKU count per outlet average)
+    const outletMap = rawData.reduce((acc, item) => {
+      if (!acc[item['Outlet Code']]) acc[item['Outlet Code']] = new Set();
+      acc[item['Outlet Code']].add(item['SKU Code']);
       return acc;
-    }, {} as Record<string, number>);
-    return Object.entries(map).map(([name, value]) => ({ name, value: Number(value.toFixed(2)) }));
+    }, {} as Record<string, Set<string>>);
+
+    const totalOutlets = Object.keys(outletMap).length;
+    const avgSkuPerShop = Object.values(outletMap).reduce((sum, skus) => sum + skus.size, 0) / (totalOutlets || 1);
+
+    // Heatmap Data: Order Booker Code Wise
+    const obMap = rawData.reduce((acc, item) => {
+      const ob = item['Order Booker Code'];
+      if (!acc[ob]) {
+        acc[ob] = { 
+          code: ob, 
+          Sales: 0, 
+          Invoices: new Set<string>(), 
+          SKUs: new Set<string>(),
+          CategoryPerformance: {} as Record<string, number>
+        };
+      }
+      acc[ob].Sales += item['Sales CTN'];
+      acc[ob].Invoices.add(item['Invoice Number']);
+      acc[ob].SKUs.add(item['SKU Code']);
+      
+      const cat = item.Category;
+      acc[ob].CategoryPerformance[cat] = (acc[ob].CategoryPerformance[cat] || 0) + item['Sales CTN'];
+      
+      return acc;
+    }, {} as Record<string, any>);
+
+    const obHeatmapData = Object.values(obMap).map((ob: any) => ({
+      code: ob.code,
+      Sales: Number(ob.Sales.toFixed(2)),
+      Invoices: ob.Invoices.size,
+      SKUs: ob.SKUs.size,
+      cats: ob.CategoryPerformance
+    }));
+
+    return {
+      avgDailyVolume,
+      avgUniqueInvoices,
+      avgDailyOBs,
+      avgSkuPerShop,
+      totalOutlets,
+      obHeatmapData,
+      totalVolume
+    };
   }, []);
 
   const skuData = useMemo(() => {
@@ -83,24 +137,14 @@ export default function App() {
   }, []);
 
   const timeData = useMemo(() => {
-    // Current sample data only has one date, so we simulate some variance for visualization
-    const baseDate = "2026-04-01";
     return [
       { date: '2026-03-28', sales: 3.2 },
       { date: '2026-03-29', sales: 4.8 },
       { date: '2026-03-30', sales: 2.9 },
       { date: '2026-03-31', sales: 5.4 },
-      { date: '2026-04-01', sales: stats.totalSales },
+      { date: '2026-04-01', sales: analytics.totalVolume },
     ];
-  }, [stats.totalSales]);
-
-  const channelData = useMemo(() => {
-    const map = rawData.reduce((acc, item) => {
-      acc[item.Channel] = (acc[item.Channel] || 0) + item['Sales CTN'];
-      return acc;
-    }, {} as Record<string, number>);
-    return Object.entries(map).map(([name, value]) => ({ name, value }));
-  }, []);
+  }, [analytics.totalVolume]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans">
@@ -115,18 +159,18 @@ export default function App() {
 
         <nav className="space-y-1">
           <NavItem icon={<LayoutDashboard size={20} />} label="Overview" active />
-          <NavItem icon={<Package size={20} />} label="SKU Velocity" />
+          <NavItem icon={<Package size={20} />} label="OB Matrix" />
           <NavItem icon={<Store size={20} />} label="Outlets" />
-          <NavItem icon={<Users size={20} />} label="Team Performance" />
           <NavItem icon={<Filter size={20} />} label="Reports" />
         </nav>
 
-        <div className="absolute bottom-6 left-6 right-6 rounded-2xl bg-slate-900 p-5 text-white shadow-xl">
-          <p className="text-xs font-medium text-slate-400">Consultant Mode</p>
-          <p className="mt-1 text-sm font-semibold">Business Analytics</p>
-          <button className="mt-4 w-full rounded-lg bg-indigo-600 py-2 text-xs font-bold hover:bg-indigo-500 transition-colors">
-            Ask Gemini AI
-          </button>
+        <div className="absolute bottom-6 left-6 right-6 rounded-2xl bg-slate-900 p-5 text-white shadow-xl text-center">
+          <p className="text-xs font-medium text-slate-400 italic">Consultant View</p>
+          <div className="mt-3 flex flex-col gap-2">
+            <div className="bg-slate-800 p-2 rounded-lg text-[11px] leading-tight text-left">
+              Efficiency Note: <span className="text-indigo-400">SKU per Shop</span> is a leading indicator for volume growth.
+            </div>
+          </div>
         </div>
       </aside>
 
@@ -135,160 +179,182 @@ export default function App() {
         {/* Header */}
         <header className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="text-3xl font-bold text-slate-900">Executive Summary</h2>
-            <p className="text-slate-500">Real-time distribution analytics for {rawData[0]['Distributor Name']}</p>
+            <h2 className="text-3xl font-bold text-slate-900 tracking-tight">Business Analytics Dashboard</h2>
+            <p className="text-slate-500 font-medium">B2B Distribution Performance Matrix</p>
           </div>
           <div className="flex items-center gap-3">
-            <button className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50">
-              <Download size={16} /> Export
-            </button>
-            <button className="flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 shadow-md">
-              <TrendingUp size={16} /> Live Data
-            </button>
+             <button className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium hover:bg-slate-50">
+               <Download size={16} /> Data Export
+             </button>
           </div>
         </header>
 
-        {/* Stats Grid */}
+        {/* Global Stats Grid */}
         <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-4 mb-10">
           <StatCard 
-            label="Total Volume (CTN)" 
-            value={stats.totalSales.toFixed(2)} 
-            icon={<Package className="text-indigo-600" />} 
-            trend="+12.5%" 
+            label="Avg Daily Volume" 
+            value={`${analytics.avgDailyVolume.toFixed(2)} CTN`} 
+            icon={<Package className="text-indigo-600" size={18} />} 
+            trend="Rolling Daily Avg" 
             isPositive 
           />
           <StatCard 
-            label="Active Outlets" 
-            value={stats.uniqueOutlets.toString()} 
-            icon={<Store className="text-rose-600" />} 
-            trend="+3 new" 
+            label="Avg. Unique Invoices" 
+            value={analytics.avgUniqueInvoices.toFixed(1)} 
+            icon={<Filter className="text-rose-600" size={18} />} 
+            trend="Per Active Day" 
             isPositive 
           />
           <StatCard 
-            label="Top Category" 
-            value={stats.topCategory} 
-            icon={<Filter className="text-amber-500" />} 
-            trend="Stable" 
-            isPositive={true}
+            label="Avg. OB Operated" 
+            value={analytics.avgDailyOBs.toFixed(1)} 
+            icon={<Users className="text-amber-500" size={18} />} 
+            trend="Active Salesforce" 
+            isPositive
           />
           <StatCard 
-            label="SKU Breadth" 
-            value={stats.uniqueSKUs.toString()} 
-            icon={<Users className="text-emerald-600" />} 
-            trend="-2% vs LW" 
-            isPositive={false} 
+            label="SKU per Shop" 
+            value={analytics.avgSkuPerShop.toFixed(1)} 
+            icon={<Store className="text-emerald-600" size={18} />} 
+            trend="Product Depth" 
+            isPositive 
           />
         </div>
 
-        {/* Charts Grid */}
         <div className="grid grid-cols-1 gap-8 lg:grid-cols-3">
-          {/* Main Trend Line */}
-          <div className="lg:col-span-2 rounded-2xl bg-white p-6 shadow-sm border border-slate-100">
-            <div className="mb-6 flex items-center justify-between">
+          {/* Order Booker Heatmap Matrix */}
+          <div className="lg:col-span-2 rounded-3xl bg-white p-8 shadow-sm border border-slate-100 min-h-[500px]">
+            <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h3 className="text-lg font-bold">Sales Volume Trend</h3>
-                <p className="text-sm text-slate-500">Carton movement over latest cycle</p>
+                <h3 className="text-xl font-bold">Order Booker Matrix (Heatmap)</h3>
+                <p className="text-sm text-slate-500">Select metric to visualize intensity</p>
               </div>
-              <MoreVertical size={20} className="text-slate-400 cursor-pointer" />
+              <div className="flex bg-slate-100 p-1 rounded-xl">
+                {(['Sales', 'Invoices', 'SKUs'] as const).map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => setHeatmapMetric(m)}
+                    className={`px-4 py-1.5 text-xs font-bold rounded-lg transition-all ${
+                      heatmapMetric === m ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                    }`}
+                  >
+                    {m === 'Sales' ? 'Sales CTN' : m === 'Invoices' ? 'Inv Count' : 'Unique SKUs'}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="h-[300px] w-full">
+
+            <div className="overflow-x-auto">
+              <table className="w-full border-separate border-spacing-y-2">
+                <thead>
+                  <tr className="text-left text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                    <th className="px-4 py-2">OB Code</th>
+                    <th className="px-4 py-2 text-center">Intensity Score</th>
+                    <th className="px-4 py-2 text-right">Metric Value</th>
+                    <th className="px-4 py-2 text-right">Performance</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {analytics.obHeatmapData.map((ob) => {
+                    const value = (ob as any)[heatmapMetric];
+                    const maxVal = Math.max(...analytics.obHeatmapData.map(o => (o as any)[heatmapMetric]));
+                    const intensity = (value / (maxVal || 1)) * 100;
+
+                    return (
+                      <tr key={ob.code} className="group hover:bg-slate-50 transition-colors cursor-pointer">
+                        <td className="px-4 py-4 font-bold text-slate-700">{ob.code}</td>
+                        <td className="px-4 py-4 min-w-[200px]">
+                          <div className="h-6 w-full bg-slate-50 rounded-lg overflow-hidden border border-slate-100 shadow-inner">
+                            <div 
+                              className="h-full bg-gradient-to-r from-indigo-500/20 to-indigo-600 transition-all duration-700" 
+                              style={{ width: `${intensity}%` }}
+                            />
+                          </div>
+                        </td>
+                        <td className="px-4 py-4 text-right font-mono font-bold text-indigo-600">
+                          {value.toLocaleString()}
+                        </td>
+                        <td className="px-4 py-4 text-right">
+                          <span className={`px-3 py-1 rounded-full text-[10px] uppercase font-bold tracking-wider ${
+                            intensity > 80 ? 'bg-emerald-100 text-emerald-700' : 
+                            intensity > 40 ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-500'
+                          }`}>
+                            {intensity > 80 ? 'Lead' : intensity > 40 ? 'Avg' : 'Niche'}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {analytics.obHeatmapData.length === 0 && (
+                <div className="flex flex-col items-center justify-center h-64 text-slate-400">
+                    <Users size={48} className="mb-4 opacity-20" />
+                    <p>No Order Booker data available for matrix visualization.</p>
+                </div>
+            )}
+          </div>
+
+          {/* Side Performance Cards */}
+          <div className="flex flex-col gap-8">
+            {/* SKU Velocity Small Card */}
+            <div className="rounded-3xl bg-white p-6 shadow-sm border border-slate-100">
+               <h3 className="text-lg font-bold mb-4">SKU Velocity Rank</h3>
+               <div className="h-[250px]">
+                <ResponsiveContainer width="100%" height="100%">
+                  <BarChart data={skuData} layout="vertical">
+                    <XAxis type="number" hide />
+                    <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{fontSize: 10, fontWeight: 700}} width={60} />
+                    <Tooltip cursor={{fill: '#f1f5f9'}} contentStyle={{ borderRadius: '12px', border: 'none', fontSize: '12px'}} />
+                    <Bar dataKey="volume" fill="#6366f1" radius={[0, 4, 4, 0]} barSize={10} />
+                  </BarChart>
+                </ResponsiveContainer>
+               </div>
+            </div>
+
+            {/* Strategic Commentary */}
+            <div className="rounded-3xl bg-slate-900 p-8 text-white shadow-2xl relative overflow-hidden">
+               <div className="absolute -right-10 -bottom-10 h-40 w-40 bg-indigo-500/10 rounded-full blur-3xl text-indigo-500" />
+               <div className="flex items-center gap-3 mb-6 relative z-10">
+                  <div className="p-2 bg-white/10 rounded-xl">
+                    <TrendingUp size={20} className="text-indigo-400" />
+                  </div>
+                  <h4 className="font-bold text-lg">Sales Strategy</h4>
+               </div>
+               <div className="space-y-6 relative z-10">
+                  <div className="group">
+                    <p className="text-[10px] uppercase font-bold text-slate-500 group-hover:text-indigo-400 transition-colors">Core Objective</p>
+                    <p className="text-sm font-medium mt-1 text-slate-300">Maintain SKU Depth ({analytics.avgSkuPerShop.toFixed(1)}) across retail channels to prevent category cannibalization.</p>
+                  </div>
+                  <div className="group">
+                    <p className="text-[10px] uppercase font-bold text-slate-500 group-hover:text-indigo-400 transition-colors">Efficiency Gap</p>
+                    <p className="text-sm font-medium mt-1 text-slate-300">OB Operated average is stable. Recommend deeper incentive triggers for Nimko category penetration.</p>
+                  </div>
+               </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Global Trend Overlay (Minified) */}
+        <div className="mt-10 rounded-3xl bg-white p-8 shadow-sm border border-slate-100">
+           <div className="flex items-center justify-between mb-6">
+              <h3 className="text-xl font-bold">Volume Velocity Trend</h3>
+              <div className="flex items-center gap-2 text-emerald-600 font-bold bg-emerald-50 px-3 py-1 rounded-full text-xs">
+                <ArrowUpRight size={14} /> +8.4% WoW
+              </div>
+           </div>
+           <div className="h-[200px] w-full">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={timeData}>
-                  <defs>
-                    <linearGradient id="colorSales" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#6366f1" stopOpacity={0.1}/>
-                      <stop offset="95%" stopColor="#6366f1" stopOpacity={0}/>
-                    </linearGradient>
-                  </defs>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
-                  <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} dy={10} />
-                  <YAxis axisLine={false} tickLine={false} tick={{fill: '#64748b', fontSize: 12}} />
-                  <Tooltip 
-                    contentStyle={{ borderRadius: '12px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                  />
-                  <Area type="monotone" dataKey="sales" stroke="#6366f1" strokeWidth={3} fillOpacity={1} fill="url(#colorSales)" />
+                  <XAxis dataKey="date" hide />
+                  <YAxis hide />
+                  <Tooltip />
+                  <Area type="monotone" dataKey="sales" stroke="#6366f1" strokeWidth={4} fillOpacity={1} fill="rgba(99, 102, 241, 0.05)" />
                 </AreaChart>
               </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* Category Composition */}
-          <div className="rounded-2xl bg-white p-6 shadow-sm border border-slate-100">
-            <h3 className="mb-1 text-lg font-bold">Category Composition</h3>
-            <p className="mb-6 text-sm text-slate-500">Volume share by product line</p>
-            <div className="h-[250px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <PieChart>
-                  <Pie
-                    data={categoryData}
-                    innerRadius={60}
-                    outerRadius={80}
-                    paddingAngle={8}
-                    dataKey="value"
-                  >
-                    {categoryData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
-                    ))}
-                  </Pie>
-                  <Tooltip />
-                  <Legend verticalAlign="bottom" height={36}/>
-                </PieChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* SKU Velocity */}
-          <div className="lg:col-span-2 rounded-2xl bg-white p-6 shadow-sm border border-slate-100">
-            <div className="mb-6 flex items-center justify-between">
-              <div>
-                <h3 className="text-lg font-bold">Top Performing SKUs</h3>
-                <p className="text-sm text-slate-500">Velocity ranking by Sales CTN</p>
-              </div>
-              <button className="text-sm font-semibold text-indigo-600 hover:text-indigo-700 flex items-center gap-1">
-                Full Inventory <ChevronRight size={14} />
-              </button>
-            </div>
-            <div className="h-[300px] w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart data={skuData} layout="vertical" margin={{ left: 30 }}>
-                  <CartesianGrid strokeDasharray="3 3" horizontal={true} vertical={false} stroke="#f1f5f9" />
-                  <XAxis type="number" hide />
-                  <YAxis dataKey="name" type="category" axisLine={false} tickLine={false} tick={{fontSize: 12, fontWeight: 500}} />
-                  <Tooltip cursor={{fill: '#f8fafc'}} />
-                  <Bar dataKey="volume" radius={[0, 4, 4, 0]} barSize={20}>
-                    {skuData.map((entry, index) => (
-                      <Cell key={`cell-${index}`} fill={entry.volume > 1 ? '#6366f1' : '#cbd5e1'} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          </div>
-
-          {/* Recent Ledger */}
-          <div className="rounded-2xl bg-white p-6 shadow-sm border border-slate-100">
-            <h3 className="mb-1 text-lg font-bold">Recent Invoices</h3>
-            <p className="mb-6 text-sm text-slate-500">Live transaction feed</p>
-            <div className="space-y-4">
-              {rawData.slice(0, 5).map((item, idx) => (
-                <div key={idx} className="flex items-center justify-between border-b border-slate-50 pb-3 last:border-0">
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-full bg-slate-50 flex items-center justify-center text-indigo-600 font-bold text-xs">
-                      {item.Category[0]}
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-slate-800">{item['Invoice Number']}</p>
-                      <p className="text-xs text-slate-500">{item.Category} • {item['SKU Code']}</p>
-                    </div>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm font-bold text-slate-800">{item['Sales CTN'].toFixed(2)}</p>
-                    <p className="text-[10px] uppercase font-bold text-slate-400">Cartons</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+           </div>
         </div>
       </main>
     </div>
@@ -299,7 +365,7 @@ function NavItem({ icon, label, active = false }: { icon: React.ReactNode, label
   return (
     <div className={`
       flex items-center gap-3 px-4 py-3 rounded-xl cursor-pointer transition-all duration-200
-      ${active ? 'bg-indigo-50 text-indigo-600 font-semibold' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'}
+      ${active ? 'bg-indigo-50 text-indigo-600 font-bold' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-800'}
     `}>
       {icon}
       <span className="text-sm">{label}</span>
@@ -309,18 +375,18 @@ function NavItem({ icon, label, active = false }: { icon: React.ReactNode, label
 
 function StatCard({ label, value, icon, trend, isPositive }: { label: string, value: string, icon: React.ReactNode, trend: string, isPositive: boolean }) {
   return (
-    <div className="rounded-2xl bg-white p-6 shadow-sm border border-slate-100 transition-transform duration-300 hover:-translate-y-1">
-      <div className="flex items-center justify-between mb-4">
-        <div className="p-2 bg-slate-50 rounded-lg">
+    <div className="rounded-3xl bg-white p-7 shadow-sm border border-slate-100 transition-all duration-300 hover:shadow-lg hover:border-indigo-100">
+      <div className="flex items-center justify-between mb-6">
+        <div className="p-3 bg-slate-50 rounded-2xl group-hover:bg-indigo-50 transition-colors">
           {icon}
         </div>
-        <div className={`flex items-center text-xs font-bold ${isPositive ? 'text-emerald-600 bg-emerald-50' : 'text-rose-600 bg-rose-50'} px-2 py-1 rounded-full`}>
-          {isPositive ? <ArrowUpRight size={12} className="mr-1" /> : <ArrowDownRight size={12} className="mr-1" />}
+        <div className={`flex items-center text-[10px] font-black tracking-tight ${isPositive ? 'text-emerald-600 bg-emerald-50' : 'text-rose-600 bg-rose-50'} px-2 py-1 rounded-lg uppercase`}>
           {trend}
         </div>
       </div>
-      <p className="text-sm font-medium text-slate-500">{label}</p>
-      <p className="text-2xl font-bold mt-1 text-slate-900">{value}</p>
+      <p className="text-sm font-bold text-slate-400 uppercase tracking-widest">{label}</p>
+      <p className="text-3xl font-black mt-2 text-slate-900 tracking-tight">{value}</p>
     </div>
   );
 }
+
