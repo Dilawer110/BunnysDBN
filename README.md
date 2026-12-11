@@ -1,20 +1,23 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
-</div>
+# MarketInsight B2B Dashboard
 
-# Run and deploy your AI Studio app
+A sales analytics dashboard prototype for distributor performance, category results and SKU velocity.
 
-This contains everything you need to run your app locally.
+## What is in the project
 
-View your app in AI Studio: https://ai.studio/apps/0ab1e5d5-4852-45e9-87fc-b155efb2884f
+- KPI cards for average daily sales volume, unique invoices, order bookers operated and SKUs per shop
+- An order-booker performance matrix with heatmap-style intensity
+- SKU velocity rankings and sales trend charts
+- Filters and chart views built with React, TypeScript and Recharts
 
-## Run Locally
+## Current progress
 
-**Prerequisites:**  Node.js
+The dashboard UI is implemented in `src/App.tsx`. Its records are currently embedded sample data for Rauf Sons, so update the source data or connect a validated data feed before relying on the metrics. The repository includes standard Vite scripts.
 
+## Run locally
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+```sh
+npm install
+npm run dev
+```
+
+The page uses the data currently defined in `src/App.tsx`.
